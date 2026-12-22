@@ -61,10 +61,13 @@ does not ship in v0.2.0.
 ## Secrets and redaction
 
 A resolved `Snapshot` holds real secret values so callers can use them.
-`Snapshot.Redacted()` clears values and reference strings, and `config.Export`
-produces the redacted effective configuration with schema and per-key source
-provenance; those are the views that may leave the process. `Secret` redacts its
-string, fmt, JSON, text and slog forms.
+`Snapshot.Redacted()` replaces the value of every key declared `Secret` with
+`[redacted]` and clears its reference; all other values stay readable.
+`config.Export` produces the effective configuration with the same redaction,
+plus schema and per-key source provenance. Use one of those views for anything
+that leaves the process, and declare every sensitive key `Secret`: an undeclared
+one is not redacted. The `Secret` type redacts its string, fmt, JSON, text and
+slog forms.
 
 ## What v0.2.0 does not do
 
