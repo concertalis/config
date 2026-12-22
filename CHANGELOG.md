@@ -31,9 +31,11 @@ to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Malformed secret references (no colon, empty provider or empty reference) no
-  longer echo the raw setting value in `SecretError`; well-formed unknown
-  providers are still named without the reference.
+- `SecretError` no longer echoes any part of an unregistered or malformed
+  secret setting, including raw values containing a colon. A provider is named
+  only when it is registered with the resolver; otherwise the error names the
+  configuration key, says no registered provider matched and lists the
+  registered provider names. `ErrSecretNotFound` still matches every case.
 - `Entry.Reference` remembers the original secret reference, `Snapshot.Redacted`
   clears it, and `Reloader` compares secret entries by reference instead of
   resolved value. Unchanged references keep the resolved value; a changed

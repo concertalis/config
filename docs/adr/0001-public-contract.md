@@ -276,12 +276,18 @@ Secrets resolve through explicit interfaces:
 - `SecretResolver`, built with `NewSecretResolver(providers...)`, resolves a
   secret setting value of the form `provider:reference` by splitting at the
   first colon. `ErrSecretNotFound` reports a missing secret and `SecretError`
-  names the provider and key only. A well-formed reference to an unknown
-  provider names that provider without the reference; a malformed reference (no
-  colon, empty provider or empty reference) names neither the provider nor any
-  part of the value, because the raw setting may itself be a misplaced secret.
-  Provider failures other than `ErrSecretNotFound` are wrapped with the provider
-  name and key, never the value.
+  carries the configuration key and no secret value. An error names a provider
+  only if that provider is registered with the resolver: a registered provider
+  that lacks the secret is named in `Provider`, while an unregistered name
+  (such as a typo `evn:DB_PASSWORD`) or a malformed reference (no colon, empty
+  provider or empty reference) leaves `Provider` empty, says the reference
+  names no registered provider and lists the registered provider names in
+  sorted order via `Registered`. No error form, including `Error()`, `%v`,
+  `%+v`, `%#v` and the exported fields of `SecretError`, contains any part of
+  the setting value, because a raw secret such as `hunter2:rest` may be
+  misplaced where a reference belongs. Provider failures other than
+  `ErrSecretNotFound` are wrapped with the registered provider name and key,
+  never the value.
 
 `Entry` gained `Reference string`. `SecretResolver.Resolve` stores the original
 `provider:reference` there while putting the real value in `Value`.

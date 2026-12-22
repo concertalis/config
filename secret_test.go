@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -214,11 +215,99 @@ func TestSecretResolverMissingSecretNamesProviderNotValue(t *testing.T) {
 	if unknownErr == nil {
 		t.Fatal("Resolve accepted an unknown provider")
 	}
-	if !strings.Contains(unknownErr.Error(), "vault") {
-		t.Fatalf("Resolve error %q does not name the missing provider", unknownErr)
+	if !errors.Is(unknownErr, config.ErrSecretNotFound) {
+		t.Fatalf("Resolve error = %v, want ErrSecretNotFound", unknownErr)
 	}
-	if strings.Contains(unknownErr.Error(), "db/password") {
-		t.Fatal("Resolve error leaked the secret reference")
+	if !strings.Contains(unknownErr.Error(), "no registered provider") {
+		t.Fatalf("Resolve error %q does not say the reference names no registered provider", unknownErr)
+	}
+	if !strings.Contains(unknownErr.Error(), "env") {
+		t.Fatalf("Resolve error %q does not list the registered provider", unknownErr)
+	}
+	for _, forbidden := range []string{"vault", "db/password"} {
+		if strings.Contains(unknownErr.Error(), forbidden) {
+			t.Fatalf("Resolve error %q leaked the unregistered reference %q", unknownErr, forbidden)
+		}
+	}
+}
+
+func TestSecretResolverNeverEchoesUnregisteredOrRawValues(t *testing.T) {
+	t.Parallel()
+
+	schema := config.Schema{Definitions: []config.Definition{
+		{Key: "db.password", Required: true, Secret: true},
+	}}
+	provider := config.NewEnvironmentProvider(func(string) (string, bool) {
+		return "", false
+	})
+	resolver := config.NewSecretResolver(provider)
+	for _, tc := range []struct {
+		name      string
+		value     string
+		forbidden []string
+	}{
+		{"registered missing", "env:DB_PASSWORD", []string{"DB_PASSWORD"}},
+		{"unknown provider", "evn:DB_PASSWORD", []string{"evn", "DB_PASSWORD"}},
+		{"unknown provider with path", "vault:db/password", []string{"vault", "db/password"}},
+		{"raw no colon", "hunter2", []string{"hunter2"}},
+		{"raw with colon", "hunter2:rest", []string{"hunter2", "rest"}},
+		{"raw leading colon", ":rest", []string{"rest"}},
+		{"raw trailing colon", "hunter2:", []string{"hunter2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			snapshot, problems := config.Resolve(schema, []config.Setting{
+				{Key: "db.password", Value: tc.value, Set: true, Source: config.BaseFile},
+			}, true)
+			if problems != nil {
+				t.Fatalf("Resolve: %v", problems)
+			}
+			_, err := resolver.Resolve(context.Background(), schema, snapshot)
+			if err == nil {
+				t.Fatal("Resolve accepted the setting")
+			}
+			if !errors.Is(err, config.ErrSecretNotFound) {
+				t.Fatalf("Resolve error = %v, want ErrSecretNotFound", err)
+			}
+			outputs := []string{
+				err.Error(),
+				fmt.Sprintf("%v", err),
+				fmt.Sprintf("%+v", err),
+				fmt.Sprintf("%#v", err),
+			}
+			for _, format := range []string{"%+v", "%#v"} {
+				if secretErr, ok := errors.AsType[*config.SecretError](err); ok {
+					outputs = append(outputs, fmt.Sprintf(format, *secretErr))
+					value := reflect.ValueOf(*secretErr)
+					typ := value.Type()
+					for i := range value.NumField() {
+						if typ.Field(i).IsExported() {
+							outputs = append(outputs, fmt.Sprintf("%+v", value.Field(i).Interface()))
+						}
+					}
+				}
+			}
+			if !strings.Contains(err.Error(), "db.password") {
+				t.Fatalf("Resolve error %q does not name the key", err)
+			}
+			for _, forbidden := range tc.forbidden {
+				for _, output := range outputs {
+					if strings.Contains(output, forbidden) {
+						t.Errorf("error form %q leaked %q from setting %q", output, forbidden, tc.value)
+					}
+				}
+			}
+			if tc.name != "registered missing" {
+				if !strings.Contains(err.Error(), "no registered provider") {
+					t.Errorf("error %q does not explain that the reference names no registered provider", err)
+				}
+				if !strings.Contains(err.Error(), "env") {
+					t.Errorf("error %q does not list the registered provider", err)
+				}
+			} else if !strings.Contains(err.Error(), "env") {
+				t.Errorf("error %q does not name the registered provider", err)
+			}
+		})
 	}
 }
 

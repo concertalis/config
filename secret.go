@@ -11,7 +11,8 @@ import (
 )
 
 // ErrSecretNotFound reports that no provider had a secret for the requested
-// key. A failure names the provider, never the secret value.
+// key. A failure names a provider only when it is registered with the resolver,
+// and never names the secret value, reference or raw setting.
 var ErrSecretNotFound = errors.New("config: secret not found")
 
 // Secret wraps a resolved secret value. Its string, formatting, JSON, text and
@@ -143,21 +144,29 @@ func (p *EnvironmentProvider) variableName(key string) string {
 	return builder.String()
 }
 
-// SecretError reports that a provider could not resolve a secret. It carries
-// the provider name and the configuration key, never the secret value or its
-// reference.
+// SecretError reports that a secret could not be resolved. Provider is set to
+// a registered provider name when that provider lacked the secret; it is empty
+// when the reference names no registered provider or is malformed. Registered
+// lists the resolver's registered provider names in sorted order for that case.
+// No field carries the secret value, its reference or any part of a raw
+// setting value.
 type SecretError struct {
-	Provider string
-	Key      string
+	Provider   string
+	Key        string
+	Registered []string
 }
 
-// Error renders the provider and key without any secret value.
+// Error renders the failure without any secret value, reference or raw setting.
 func (e *SecretError) Error() string {
-	provider := e.Provider
-	if provider == "" {
-		provider = "unknown"
+	if e.Provider != "" {
+		return "config: secret provider " + e.Provider + ": missing secret for " + e.Key
 	}
-	return "config: secret provider " + provider + ": missing secret for " + e.Key
+	registered := "none"
+	if len(e.Registered) > 0 {
+		registered = strings.Join(e.Registered, ", ")
+	}
+	return "config: secret reference for " + e.Key +
+		" names no registered provider (registered: " + registered + ")"
 }
 
 // Unwrap exposes ErrSecretNotFound to errors.Is.
@@ -208,11 +217,13 @@ func (r SecretResolver) Resolve(ctx context.Context, schema Schema, snapshot Sna
 		if !ok || providerName == "" || reference == "" {
 			// A malformed reference may be a raw secret value placed where a
 			// provider:reference belongs, so never echo any part of it.
-			return Snapshot{}, &SecretError{Key: entries[i].Key}
+			return Snapshot{}, &SecretError{Key: entries[i].Key, Registered: r.registeredNames()}
 		}
 		provider, found := r.provider(providerName)
 		if !found {
-			return Snapshot{}, &SecretError{Provider: providerName, Key: entries[i].Key}
+			// An unregistered name may itself be a raw secret value containing
+			// a colon; report only the key and the registered provider names.
+			return Snapshot{}, &SecretError{Key: entries[i].Key, Registered: r.registeredNames()}
 		}
 		secret, err := provider.Resolve(ctx, reference)
 		if err != nil {
@@ -234,4 +245,15 @@ func (r SecretResolver) provider(name string) (Provider, bool) {
 		}
 	}
 	return nil, false
+}
+
+func (r SecretResolver) registeredNames() []string {
+	names := make([]string, 0, len(r.providers))
+	for _, provider := range r.providers {
+		if provider != nil {
+			names = append(names, provider.Name())
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
