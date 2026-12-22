@@ -312,7 +312,7 @@ func Reload(r Reporter) {
 		{Key: "app.port", Value: "9090", Set: true, Source: config.Override},
 		{Key: "db.password", Value: "env:DB_PASSWORD", Set: true, Source: config.BaseFile},
 	}
-	if reloadErr := reloader.Reload(same, true); reloadErr != nil {
+	if reloadErr := reloader.Reload(context.Background(), same, true); reloadErr != nil {
 		r.Errorf("Reload: reloadable reload: %v", reloadErr)
 		return
 	}
@@ -328,7 +328,7 @@ func Reload(r Reporter) {
 		{Key: "app.port", Value: "1000", Set: true, Source: config.Override},
 		{Key: "db.password", Value: "env:DB_PASSWORD", Set: true, Source: config.BaseFile},
 	}
-	err = reloader.Reload(changed, true)
+	err = reloader.Reload(context.Background(), changed, true)
 	if err == nil || !errors.Is(err, config.ErrNotReloadable) {
 		r.Errorf("Reload: non-reloadable change was not rejected with ErrNotReloadable")
 	}

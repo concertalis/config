@@ -228,14 +228,14 @@ func ExampleNewReloader() {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println(reloader.Reload([]config.Setting{
+	fmt.Println(reloader.Reload(context.Background(), []config.Setting{
 		{Key: "app.name", Value: "api", Set: true, Source: config.BaseFile},
 		{Key: "app.log", Value: "debug", Set: true, Source: config.BaseFile},
 	}, true))
 	logLevel, _ := reloader.Snapshot().Lookup("app.log")
 	fmt.Println(logLevel.Value, logLevel.Source)
 
-	err = reloader.Reload([]config.Setting{
+	err = reloader.Reload(context.Background(), []config.Setting{
 		{Key: "app.name", Value: "changed", Set: true, Source: config.BaseFile},
 		{Key: "app.log", Value: "trace", Set: true, Source: config.BaseFile},
 	}, true)

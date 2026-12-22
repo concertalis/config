@@ -300,22 +300,31 @@ reference. `Export` still omits `Reference` entirely.
 The original ADR deferred reload. It is now decided:
 
 - `Reloader` owns an immutable snapshot. `NewReloader(schema, initial)` copies
-  and sorts the snapshot; `Snapshot()` returns a copy. `Reload(settings, strict)`
-  resolves the candidate and swaps atomically only when every changed key is
-  declared `Reloadable` in the schema. Any error leaves the current snapshot
-  unchanged.
+  and sorts the snapshot; `Snapshot()` is lock-free and returns a copy without
+  waiting for a reload in progress.
+  `Reload(ctx context.Context, settings []Setting, strict bool) error` resolves
+  the candidate and swaps atomically only when every changed key is declared
+  `Reloadable` in the schema. Any error, including context cancellation before
+  the swap, leaves the current snapshot unchanged and returns an error matching
+  `ctx.Err()` when the context was cancelled.
 - Secret entries compare by reference (`Reference` when present, otherwise the
   raw `Value`), not by resolved value. Thus a resolved non-reloadable secret
   with an unchanged reference does not look changed when a reloadable non-secret
-  key changes, and an unchanged reloadable reference keeps the current resolved
-  value instead of installing the reference text.
-- A changed reference on a non-reloadable key is refused with
-  `ErrNotReloadable`. A changed reference on a reloadable secret is resolved
-  through `NewReloaderWithResolver(schema, initial, resolver)` (only the changed
-  reloadable secret entries are passed to the resolver) and installed as the
-  new real value with its new reference. Without a resolver the reload is
-  refused with `ErrSecretResolutionRequired` rather than ever installing the
-  reference text. Resolver failures also leave the snapshot unchanged.
+  key changes.
+- With `NewReloaderWithResolver(schema, initial, resolver)`, every reload
+  re-resolves every reloadable secret that is set and not null, whether or not
+  its reference changed, passing `ctx` to the resolver so provider rotations
+  such as `env:DB` changing from `old` to `rotated` are picked up. Non-reloadable
+  secrets are never re-resolved: an unchanged reference is not a change and a
+  changed one is refused with `ErrNotReloadable`. All non-reloadable checks run
+  before any provider is called, so a refused reload makes no provider calls.
+  Any provider failure fails the whole reload and leaves every entry, including
+  non-secret keys, unchanged; no error contains a secret value.
+- Without a resolver, `NewReloader` cannot see rotations: an unchanged
+  reloadable reference keeps its current resolved value so other keys can still
+  reload, and a changed reloadable reference is refused with
+  `ErrSecretResolutionRequired` rather than ever installing the reference text.
+  `NewReloaderWithResolver` is needed for rotation.
 
 #### Export
 

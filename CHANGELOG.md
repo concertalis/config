@@ -38,10 +38,15 @@ to [Semantic Versioning](https://semver.org/).
   registered provider names. `ErrSecretNotFound` still matches every case.
 - `Entry.Reference` remembers the original secret reference, `Snapshot.Redacted`
   clears it, and `Reloader` compares secret entries by reference instead of
-  resolved value. Unchanged references keep the resolved value; a changed
-  reloadable reference is re-resolved through `NewReloaderWithResolver` or
-  refused with `ErrSecretResolutionRequired`; non-reloadable changes still fail
-  with `ErrNotReloadable` and the snapshot stays unchanged on every error.
+  resolved value. `Reload` now takes a context and passes it to the resolver.
+  With `NewReloaderWithResolver`, every reload re-resolves every reloadable
+  secret that is set and not null so rotated provider values are picked up;
+  non-reloadable changes are checked first with no provider calls, provider
+  failures leave the snapshot unchanged, and cancellation before the swap leaves
+  it unchanged while `Snapshot` stays lock-free. Without a resolver an unchanged
+  reloadable reference keeps its resolved value and a changed one fails with
+  `ErrSecretResolutionRequired`; a changed non-reloadable reference fails with
+  `ErrNotReloadable`.
 - Unset settings no longer outrank a real lower-layer value, and a required key
   whose winning state is unset or explicitly null reports `MissingRequired` in
   both `Load`/`Resolve` and `internal/probe`.
