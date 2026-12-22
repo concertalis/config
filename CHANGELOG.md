@@ -24,6 +24,9 @@ to [Semantic Versioning](https://semver.org/).
 - Runnable examples for the primary entry points and a reusable `conformance`
   package of standalone checks, including a framework-distribution dependency
   guard for adapters.
+- Intelligence descriptor export under `descriptor`: config key nodes with
+  `config-key:` IDs, schema version, source span, evidence category, revision,
+  redacted secret defaults and byte-stable golden JSON.
 
 ## [0.1.0] - 2026-12-03
 
