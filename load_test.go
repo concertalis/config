@@ -346,3 +346,122 @@ func TestLoadDuplicateAndMissingRequiredDiagnostics(t *testing.T) {
 		t.Errorf("codes = %v, want one duplicate and one missing required", codes)
 	}
 }
+
+func TestLoadUnsetOverrideDoesNotHideLowerValue(t *testing.T) {
+	t.Parallel()
+
+	schema := config.Schema{Definitions: []config.Definition{
+		{Key: "app.port", Required: true},
+		{Key: "app.unset", Default: "from-default"},
+	}}
+	input := config.LoadInput{
+		BaseFile: []config.LocatedSetting{
+			{Key: "app.port", Value: "8080", Set: true},
+			{Key: "app.unset", Value: "from-base", Set: true},
+		},
+		Overrides: []config.LocatedSetting{
+			{Key: "app.port"},
+			{Key: "app.unset"},
+		},
+	}
+	snapshot, diagnostics := config.Load(schema, input, true)
+	if len(diagnostics) != 0 {
+		t.Fatalf("Load: %v", diagnostics)
+	}
+	port, _ := snapshot.Lookup("app.port")
+	if port.Value != "8080" || port.Source != config.BaseFile || !port.Set || port.Null {
+		t.Errorf("app.port = %+v, want 8080 from base file", port)
+	}
+	unset, _ := snapshot.Lookup("app.unset")
+	if unset.Value != "from-base" || unset.Source != config.BaseFile {
+		t.Errorf("app.unset = %+v, want from-base from base file", unset)
+	}
+
+	resolved, problems := config.Resolve(schema, []config.Setting{
+		{Key: "app.port", Value: "8080", Set: true, Source: config.BaseFile},
+		{Key: "app.port", Source: config.Override},
+		{Key: "app.unset", Value: "from-base", Set: true, Source: config.BaseFile},
+		{Key: "app.unset", Source: config.Override},
+	}, true)
+	if problems != nil {
+		t.Fatalf("Resolve: %v", problems)
+	}
+	if !entriesEqualSnapshot(snapshot, resolved) {
+		t.Fatal("Load and Resolve disagreed about unset settings")
+	}
+}
+
+func entriesEqualSnapshot(a, b config.Snapshot) bool {
+	if len(a.Entries) != len(b.Entries) {
+		return false
+	}
+	for i := range a.Entries {
+		if a.Entries[i] != b.Entries[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestLoadRequiredUnsetOrNullIsMissing(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		key   string
+		input config.LoadInput
+	}{
+		{"unset override", "app.unset", config.LoadInput{
+			Overrides: []config.LocatedSetting{{Key: "app.unset"}},
+		}},
+		{"unset base", "app.base", config.LoadInput{
+			BaseFile: []config.LocatedSetting{{Key: "app.base"}},
+		}},
+		{"null override", "app.null", config.LoadInput{
+			Overrides: []config.LocatedSetting{{Key: "app.null", Set: true, Null: true}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			schema := config.Schema{Definitions: []config.Definition{{Key: tc.key, Required: true}}}
+			snapshot, diagnostics := config.Load(schema, tc.input, true)
+			if len(snapshot.Entries) != 0 {
+				t.Errorf("snapshot entries = %d, want none on error", len(snapshot.Entries))
+			}
+			if len(diagnostics) != 1 {
+				t.Fatalf("diagnostics = %v, want one missing-required diagnostic", diagnostics)
+			}
+			if diagnostics[0].Code != config.CodeMissingRequired {
+				t.Errorf("Code = %q, want %q", diagnostics[0].Code, config.CodeMissingRequired)
+			}
+			if diagnostics[0].Symbol != tc.key {
+				t.Errorf("Symbol = %q, want %q", diagnostics[0].Symbol, tc.key)
+			}
+		})
+	}
+}
+
+func TestResolveRequiredUnsetOrNullIsMissing(t *testing.T) {
+	t.Parallel()
+
+	schema := config.Schema{Definitions: []config.Definition{{Key: "app.port", Required: true}}}
+	for _, tc := range []struct {
+		name   string
+		value  string
+		set    bool
+		isNull bool
+	}{
+		{"unset", "", false, false},
+		{"null", "", true, true},
+	} {
+		snapshot, problems := config.Resolve(schema, []config.Setting{
+			{Key: "app.port", Value: tc.value, Set: tc.set, Null: tc.isNull, Source: config.Override},
+		}, true)
+		if len(snapshot.Entries) != 0 {
+			t.Errorf("%s: snapshot entries = %d, want none on error", tc.name, len(snapshot.Entries))
+		}
+		if len(problems) != 1 || problems[0].Kind != config.MissingRequired {
+			t.Errorf("%s: problems = %v, want one MissingRequired", tc.name, problems)
+		}
+	}
+}

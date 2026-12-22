@@ -220,3 +220,44 @@ func TestResolveDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveUnsetOverrideKeepsLowerValue(t *testing.T) {
+	t.Parallel()
+
+	schema := Schema{Definitions: []Definition{{Key: "app.port", Required: true}}}
+	snapshot, problems := Resolve(schema, []Setting{
+		{Key: "app.port", Value: "8080", Set: true, Source: BaseFile},
+		{Key: "app.port", Source: Override},
+	}, true)
+	if problems != nil {
+		t.Fatalf("Resolve: %v", problems)
+	}
+	port, ok := snapshot.Lookup("app.port")
+	if !ok {
+		t.Fatal("Lookup(app.port): not found")
+	}
+	if port.Value != "8080" || port.Source != BaseFile {
+		t.Errorf("app.port = %+v, want 8080 from base file", port)
+	}
+}
+
+func TestResolveRequiredUnsetOrNullIsMissing(t *testing.T) {
+	t.Parallel()
+
+	schema := Schema{Definitions: []Definition{{Key: "app.port", Required: true}}}
+	for _, tc := range []struct {
+		name    string
+		setting Setting
+	}{
+		{"unset", Setting{Key: "app.port", Source: Override}},
+		{"null", Setting{Key: "app.port", Set: true, Null: true, Source: Override}},
+	} {
+		snapshot, problems := Resolve(schema, []Setting{tc.setting}, true)
+		if len(snapshot.Entries) != 0 {
+			t.Errorf("%s: snapshot entries = %d, want none on error", tc.name, len(snapshot.Entries))
+		}
+		if len(problems) != 1 || problems[0].Kind != MissingRequired {
+			t.Errorf("%s: problems = %v, want one MissingRequired", tc.name, problems)
+		}
+	}
+}

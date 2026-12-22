@@ -298,6 +298,11 @@ func Resolve(schema Schema, settings []Setting, strict bool) (Snapshot, Problems
 			continue
 		}
 		seen[setting.Key][setting.Source] = struct{}{}
+		if !setting.Set {
+			// An unset setting carries no value, so it does not outrank a real
+			// lower-layer value and is not a winning state for the key.
+			continue
+		}
 		if current, ok := best[setting.Key]; !ok || setting.Source.Rank() > current.Source.Rank() {
 			best[setting.Key] = setting
 		}
@@ -318,6 +323,10 @@ func Resolve(schema Schema, settings []Setting, strict bool) (Snapshot, Problems
 				Source: Default,
 				Secret: definition.Secret,
 			})
+			continue
+		}
+		if definition.Required && setting.Null {
+			problems = append(problems, Problem{Kind: MissingRequired, Key: definition.Key, Detail: "declared required but set to null"})
 			continue
 		}
 		entries = append(entries, Entry{

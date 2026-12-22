@@ -175,6 +175,11 @@ func resolveCore(schema Schema, settings []locatedSetting, strict bool) (Snapsho
 			continue
 		}
 		seen[setting.Key][setting.Source] = struct{}{}
+		if !setting.Set {
+			// An unset setting carries no value, so it does not outrank a real
+			// lower-layer value and is not a winning state for the key.
+			continue
+		}
 		if current, ok := best[setting.Key]; !ok || setting.Source.Rank() > current.Source.Rank() {
 			best[setting.Key] = setting
 		}
@@ -198,6 +203,17 @@ func resolveCore(schema Schema, settings []locatedSetting, strict bool) (Snapsho
 				Set:    definition.Default != "",
 				Source: Default,
 				Secret: definition.Secret,
+			})
+			continue
+		}
+		if definition.Required && setting.Null {
+			problems = append(problems, locatedProblem{
+				problem: Problem{
+					Kind:   MissingRequired,
+					Key:    definition.Key,
+					Detail: "declared required but set to null",
+				},
+				location: setting.Location,
 			})
 			continue
 		}
