@@ -12,6 +12,11 @@ to [Semantic Versioning](https://semver.org/).
   and `Load` apply the five precedence layers, keep unset, null and zero apart,
   reject unknown keys in strict mode and report them as contracts diagnostics
   carrying the setting's file and line.
+- Secret resolution through explicit `Provider` implementations, an
+  `EnvironmentProvider` over an injected lookup, and a `Secret` wrapper that
+  redacts its string, fmt, JSON, text and slog forms while a
+  `SecretResolver` resolves `provider:reference` values; a missing secret
+  names the provider, never the value.
 
 ## [0.1.0] - 2026-12-03
 
