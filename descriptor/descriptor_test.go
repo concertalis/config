@@ -34,7 +34,8 @@ func sampleRequest() descriptor.Request {
 					EndLine:     12,
 					EndColumn:   58,
 				},
-				Evidence: descriptor.EvidenceDeclared,
+				Evidence:      descriptor.EvidenceDeclared,
+				ModuleVersion: "v0.2.0",
 			},
 			{
 				Definition: config.Definition{
@@ -50,7 +51,8 @@ func sampleRequest() descriptor.Request {
 					EndLine:     13,
 					EndColumn:   60,
 				},
-				Evidence: descriptor.EvidenceVerifiedStatic,
+				Evidence:      descriptor.EvidenceVerifiedStatic,
+				ModuleVersion: "v0.2.0",
 			},
 		},
 	}
@@ -271,6 +273,9 @@ func TestExportIDsAndSecretRedaction(t *testing.T) {
 		if record.Revision != "9f2c1a" {
 			t.Errorf("descriptor %q revision = %q, want 9f2c1a", record.ID, record.Revision)
 		}
+		if record.ModuleVersion != "v0.2.0" {
+			t.Errorf("descriptor %q module_version = %q, want v0.2.0", record.ID, record.ModuleVersion)
+		}
 	}
 	secret := descriptors[1]
 	if secret.Default != config.RedactedValue {
@@ -308,6 +313,27 @@ func TestNodeKindMatchesIntelligenceADR(t *testing.T) {
 	} {
 		if !bytes.Contains(adr, []byte(want)) {
 			t.Errorf("intelligence ADR does not state %q", want)
+		}
+	}
+}
+
+func TestExportAllowsEmptyModuleVersion(t *testing.T) {
+	t.Parallel()
+
+	request := sampleRequest()
+	for i := range request.Declarations {
+		request.Declarations[i].ModuleVersion = ""
+	}
+	descriptors, err := descriptor.Export(request)
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	for _, record := range descriptors {
+		if record.ModuleVersion != "" {
+			t.Errorf("descriptor %q module_version = %q, want empty", record.ID, record.ModuleVersion)
+		}
+		if err := record.Validate(); err != nil {
+			t.Errorf("Validate rejected an empty module_version: %v", err)
 		}
 	}
 }

@@ -11,6 +11,7 @@
       "end_line": 12,
       "end_column": 58
     },
+    "module_version": "v0.2.0",
     "evidence": "declared",
     "revision": "9f2c1a",
     "default": "8080",
@@ -30,6 +31,7 @@
       "end_line": 13,
       "end_column": 60
     },
+    "module_version": "v0.2.0",
     "evidence": "verified static",
     "revision": "9f2c1a",
     "default": "[redacted]",

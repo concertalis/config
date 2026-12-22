@@ -59,7 +59,9 @@ func (e Evidence) Validate() error {
 	}
 }
 
-// Descriptor is one exported config key node.
+// Descriptor is one exported config key node. ModuleVersion names the module
+// that declared the key; an empty value means the caller did not know it, which
+// is allowed and mirrors the container descriptor.
 //
 //nolint:govet // fieldalignment: the wire order is the contract
 type Descriptor struct {
@@ -68,6 +70,7 @@ type Descriptor struct {
 	Name          string                  `json:"name"`
 	SchemaVersion contracts.SchemaVersion `json:"schema_version"`
 	SourceSpan    contracts.SourceSpan    `json:"source_span"`
+	ModuleVersion string                  `json:"module_version"`
 	Evidence      Evidence                `json:"evidence"`
 	Revision      contracts.Revision      `json:"revision"`
 	Default       string                  `json:"default"`
@@ -77,13 +80,15 @@ type Descriptor struct {
 }
 
 // Declaration is one schema definition together with the source site that
-// declared it and the evidence category for the claim.
+// declared it, the evidence category for the claim and the declaring module's
+// version. ModuleVersion may be empty when the caller did not know it.
 //
 //nolint:govet // fieldalignment: the field order mirrors the container declaration
 type Declaration struct {
-	Definition config.Definition
-	Span       contracts.SourceSpan
-	Evidence   Evidence
+	Definition    config.Definition
+	Span          contracts.SourceSpan
+	Evidence      Evidence
+	ModuleVersion string
 }
 
 // Request is one export run.
@@ -152,6 +157,7 @@ func Export(req Request) ([]Descriptor, error) {
 			Name:          definition.Key,
 			SchemaVersion: version,
 			SourceSpan:    declaration.Span,
+			ModuleVersion: declaration.ModuleVersion,
 			Evidence:      evidence,
 			Revision:      req.Revision,
 			Default:       defaultValue,
@@ -173,7 +179,8 @@ func Export(req Request) ([]Descriptor, error) {
 
 // Validate checks that a descriptor carries its schema version, well-formed
 // kind-prefixed identifier, matching name, source span, evidence category and
-// redacted secret default.
+// redacted secret default. ModuleVersion is optional: an empty value means the
+// caller did not know the declaring module's version.
 func (d Descriptor) Validate() error {
 	if err := d.SchemaVersion.Validate(); err != nil {
 		return fmt.Errorf("%w: schema_version: %w", ErrInvalid, err)
