@@ -162,7 +162,13 @@ func (s Setting) Validate() error {
 	return nil
 }
 
-// Entry is a resolved value with provenance.
+// Entry is a resolved value with provenance. For a secret entry that
+// SecretResolver resolved, Reference holds the original provider:reference and
+// Value holds the real secret; Redacted clears both the value and the
+// reference. An unresolved secret entry has an empty Reference and its Value is
+// the supplied setting text.
+//
+//nolint:govet // fieldalignment: the field order keeps the ADR 0001 contract fields and appends Reference
 type Entry struct {
 	Key    string
 	Value  string
@@ -170,6 +176,8 @@ type Entry struct {
 	Null   bool
 	Source Source
 	Secret bool
+	// Reference is the original provider:reference a secret was resolved from.
+	Reference string
 }
 
 // Snapshot is an immutable resolved configuration.
@@ -196,6 +204,7 @@ func (s Snapshot) Redacted() []Entry {
 	for i, entry := range s.Entries {
 		if entry.Secret {
 			entry.Value = RedactedValue
+			entry.Reference = ""
 		}
 		out[i] = entry
 	}

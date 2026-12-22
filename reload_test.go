@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -175,4 +176,168 @@ func TestReloaderConcurrentReadsAndReloads(t *testing.T) {
 		}
 	})
 	group.Wait()
+}
+
+func reloadSecretSchema(reloadable bool) config.Schema {
+	return config.Schema{Definitions: []config.Definition{
+		{Key: "app.log", Default: "info", Reloadable: true},
+		{Key: "db.password", Required: true, Secret: true, Reloadable: reloadable},
+	}}
+}
+
+func resolveReloadSecret(t *testing.T, schema config.Schema, reference, secretValue string) config.Snapshot {
+	t.Helper()
+	snapshot, problems := config.Resolve(schema, []config.Setting{
+		{Key: "db.password", Value: reference, Set: true, Source: config.BaseFile},
+	}, true)
+	if problems != nil {
+		t.Fatalf("Resolve: %v", problems)
+	}
+	provider := config.NewEnvironmentProvider(func(name string) (string, bool) {
+		if name == "DB_PASSWORD" || name == "NEW_DB_PASSWORD" {
+			return secretValue, true
+		}
+		return "", false
+	})
+	resolved, err := config.NewSecretResolver(provider).Resolve(context.Background(), schema, snapshot)
+	if err != nil {
+		t.Fatalf("SecretResolver.Resolve: %v", err)
+	}
+	return resolved
+}
+
+func secretReloadSettings(logLevel, reference string) []config.Setting {
+	return []config.Setting{
+		{Key: "app.log", Value: logLevel, Set: true, Source: config.BaseFile},
+		{Key: "db.password", Value: reference, Set: true, Source: config.BaseFile},
+	}
+}
+
+func TestReloadResolvedNonReloadableSecretWithReloadableChange(t *testing.T) {
+	t.Parallel()
+
+	const plaintext = "non-reloadable-secret-value"
+	schema := reloadSecretSchema(false)
+	resolved := resolveReloadSecret(t, schema, "env:DB_PASSWORD", plaintext)
+	reloader, err := config.NewReloader(schema, resolved)
+	if err != nil {
+		t.Fatalf("NewReloader: %v", err)
+	}
+	if err := reloader.Reload(secretReloadSettings("debug", "env:DB_PASSWORD"), true); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	snapshot := reloader.Snapshot()
+	password, _ := snapshot.Lookup("db.password")
+	if password.Value != plaintext {
+		t.Errorf("db.password value = %q, want the resolved secret", password.Value)
+	}
+	if password.Reference != "env:DB_PASSWORD" {
+		t.Errorf("db.password reference = %q, want env:DB_PASSWORD", password.Reference)
+	}
+	logLevel, _ := snapshot.Lookup("app.log")
+	if logLevel.Value != "debug" {
+		t.Errorf("app.log = %q, want debug", logLevel.Value)
+	}
+}
+
+func TestReloadReloadableSecretUnchangedReferenceKeepsValue(t *testing.T) {
+	t.Parallel()
+
+	const plaintext = "reloadable-secret-value"
+	schema := reloadSecretSchema(true)
+	resolved := resolveReloadSecret(t, schema, "env:DB_PASSWORD", plaintext)
+	reloader, err := config.NewReloader(schema, resolved)
+	if err != nil {
+		t.Fatalf("NewReloader: %v", err)
+	}
+	if err := reloader.Reload(secretReloadSettings("info", "env:DB_PASSWORD"), true); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	password, _ := reloader.Snapshot().Lookup("db.password")
+	if password.Value != plaintext {
+		t.Errorf("db.password value = %q, want the resolved secret, not the reference", password.Value)
+	}
+	if password.Reference != "env:DB_PASSWORD" {
+		t.Errorf("db.password reference = %q, want env:DB_PASSWORD", password.Reference)
+	}
+}
+
+func TestReloadChangedReloadableSecretReferenceResolves(t *testing.T) {
+	t.Parallel()
+
+	const newPlaintext = "new-reloadable-secret-value"
+	schema := reloadSecretSchema(true)
+	resolved := resolveReloadSecret(t, schema, "env:DB_PASSWORD", "old-reloadable-secret-value")
+	provider := config.NewEnvironmentProvider(func(name string) (string, bool) {
+		if name == "NEW_DB_PASSWORD" {
+			return newPlaintext, true
+		}
+		return "", false
+	})
+	reloader, err := config.NewReloaderWithResolver(schema, resolved, config.NewSecretResolver(provider))
+	if err != nil {
+		t.Fatalf("NewReloaderWithResolver: %v", err)
+	}
+	if err := reloader.Reload(secretReloadSettings("info", "env:NEW_DB_PASSWORD"), true); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	password, _ := reloader.Snapshot().Lookup("db.password")
+	if password.Value != newPlaintext {
+		t.Errorf("db.password value = %q, want %q", password.Value, newPlaintext)
+	}
+	if password.Reference != "env:NEW_DB_PASSWORD" {
+		t.Errorf("db.password reference = %q, want env:NEW_DB_PASSWORD", password.Reference)
+	}
+}
+
+func TestReloadChangedReloadableSecretReferenceWithoutResolverRefused(t *testing.T) {
+	t.Parallel()
+
+	const plaintext = "old-reloadable-secret-value"
+	schema := reloadSecretSchema(true)
+	resolved := resolveReloadSecret(t, schema, "env:DB_PASSWORD", plaintext)
+	reloader, err := config.NewReloader(schema, resolved)
+	if err != nil {
+		t.Fatalf("NewReloader: %v", err)
+	}
+	before := reloader.Snapshot()
+	err = reloader.Reload(secretReloadSettings("info", "env:NEW_DB_PASSWORD"), true)
+	if !errors.Is(err, config.ErrSecretResolutionRequired) {
+		t.Fatalf("Reload error = %v, want ErrSecretResolutionRequired", err)
+	}
+	after := reloader.Snapshot()
+	if !entriesEqual(before, after) {
+		t.Fatal("Reload changed the snapshot after refusing a changed secret reference")
+	}
+	password, _ := after.Lookup("db.password")
+	if password.Value != plaintext || password.Reference != "env:DB_PASSWORD" {
+		t.Errorf("db.password = %+v, want the original resolved value and reference", password)
+	}
+}
+
+func TestReloadNonReloadableSecretReferenceChangeRejected(t *testing.T) {
+	t.Parallel()
+
+	const plaintext = "non-reloadable-secret-value"
+	schema := reloadSecretSchema(false)
+	resolved := resolveReloadSecret(t, schema, "env:DB_PASSWORD", plaintext)
+	reloader, err := config.NewReloaderWithResolver(schema, resolved, config.NewSecretResolver(
+		config.NewEnvironmentProvider(func(string) (string, bool) { return "unused", true }),
+	))
+	if err != nil {
+		t.Fatalf("NewReloaderWithResolver: %v", err)
+	}
+	before := reloader.Snapshot()
+	err = reloader.Reload(secretReloadSettings("info", "env:NEW_DB_PASSWORD"), true)
+	if !errors.Is(err, config.ErrNotReloadable) {
+		t.Fatalf("Reload error = %v, want ErrNotReloadable", err)
+	}
+	after := reloader.Snapshot()
+	if !entriesEqual(before, after) {
+		t.Fatal("Reload changed the snapshot after rejecting a secret reference change")
+	}
+	password, _ := after.Lookup("db.password")
+	if password.Value != plaintext || password.Reference != "env:DB_PASSWORD" {
+		t.Errorf("db.password = %+v, want the original resolved value and reference", password)
+	}
 }

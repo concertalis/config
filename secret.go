@@ -181,10 +181,11 @@ func NewSecretResolver(providers ...Provider) SecretResolver {
 
 // Resolve returns a copy of snapshot with every declared secret entry that is
 // set and not null resolved through its provider. The snapshot holds the real
-// value, as ADR 0001 requires; use Snapshot.Redacted for anything that leaves
-// the process. On failure no partial snapshot is returned and the error names a
-// well-formed provider, never the value, the reference or a malformed setting
-// value.
+// value, as ADR 0001 requires, and the Entry.Reference keeps the original
+// provider:reference so a reload can compare references without exposing the
+// value. Use Snapshot.Redacted for anything that leaves the process. On failure
+// no partial snapshot is returned and the error names a well-formed provider,
+// never the value, the reference or a malformed setting value.
 func (r SecretResolver) Resolve(ctx context.Context, schema Schema, snapshot Snapshot) (Snapshot, error) {
 	if err := schema.Validate(); err != nil {
 		return Snapshot{}, err
@@ -202,7 +203,8 @@ func (r SecretResolver) Resolve(ctx context.Context, schema Schema, snapshot Sna
 		if !entries[i].Set || entries[i].Null {
 			continue
 		}
-		providerName, reference, ok := strings.Cut(entries[i].Value, ":")
+		raw := entries[i].Value
+		providerName, reference, ok := strings.Cut(raw, ":")
 		if !ok || providerName == "" || reference == "" {
 			// A malformed reference may be a raw secret value placed where a
 			// provider:reference belongs, so never echo any part of it.
@@ -220,6 +222,7 @@ func (r SecretResolver) Resolve(ctx context.Context, schema Schema, snapshot Sna
 			return Snapshot{}, fmt.Errorf("config: secret provider %s for %s: %w", providerName, entries[i].Key, err)
 		}
 		entries[i].Value = secret.Reveal()
+		entries[i].Reference = raw
 	}
 	return Snapshot{Entries: entries}, nil
 }

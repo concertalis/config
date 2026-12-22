@@ -264,3 +264,43 @@ func TestSecretResolverMalformedReferenceDoesNotLeakRawValue(t *testing.T) {
 		})
 	}
 }
+
+func TestSecretResolverKeepsReferenceAndRedactionClearsIt(t *testing.T) {
+	t.Parallel()
+
+	const plaintext = "reference-s3cret-value-must-not-leak"
+	schema := config.Schema{Definitions: []config.Definition{
+		{Key: "db.password", Required: true, Secret: true},
+	}}
+	snapshot, problems := config.Resolve(schema, []config.Setting{
+		{Key: "db.password", Value: "env:DB_PASSWORD", Set: true, Source: config.BaseFile},
+	}, true)
+	if problems != nil {
+		t.Fatalf("Resolve: %v", problems)
+	}
+	provider := config.NewEnvironmentProvider(func(name string) (string, bool) {
+		if name == "DB_PASSWORD" {
+			return plaintext, true
+		}
+		return "", false
+	})
+	resolved, err := config.NewSecretResolver(provider).Resolve(context.Background(), schema, snapshot)
+	if err != nil {
+		t.Fatalf("SecretResolver.Resolve: %v", err)
+	}
+	entry, _ := resolved.Lookup("db.password")
+	if entry.Reference != "env:DB_PASSWORD" {
+		t.Fatalf("resolved Reference = %q, want env:DB_PASSWORD", entry.Reference)
+	}
+	for _, redacted := range resolved.Redacted() {
+		if redacted.Key != "db.password" {
+			continue
+		}
+		if redacted.Value != config.RedactedValue {
+			t.Errorf("Redacted Value = %q, want %q", redacted.Value, config.RedactedValue)
+		}
+		if redacted.Reference != "" {
+			t.Errorf("Redacted Reference = %q, want empty", redacted.Reference)
+		}
+	}
+}
