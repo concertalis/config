@@ -6,21 +6,42 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
 - Layered configuration loading: `Schema`, `Definition`, `Setting`, `Resolve`
   and `Load` apply the five precedence layers, keep unset, null and zero apart,
   reject unknown keys in strict mode and report them as contracts diagnostics
-  carrying the setting's file and line.
+  carrying the setting's file and line. Unset settings never outrank a real
+  lower-layer value, and a required key whose winning state is unset or
+  explicitly null reports `MissingRequired` in both `Load`/`Resolve` and
+  `internal/probe`.
 - Secret resolution through explicit `Provider` implementations, an
   `EnvironmentProvider` over an injected lookup, and a `Secret` wrapper that
-  redacts its string, fmt, JSON, text and slog forms while a
-  `SecretResolver` resolves `provider:reference` values; a missing secret
-  names the provider, never the value.
+  redacts its string, fmt, JSON, text and slog forms while a `SecretResolver`
+  resolves `provider:reference` values. `SecretError` names a provider only
+  when it is registered with the resolver; an unregistered or malformed
+  reference exposes no part of the setting, names the configuration key, says
+  no registered provider matched and lists the registered provider names, and
+  `ErrSecretNotFound` still matches every case. `Entry.Reference` remembers the
+  original secret reference and `Snapshot.Redacted` clears it.
 - Redacted effective-configuration export with schema and per-key source-layer
-  provenance (`Export`, `ExportedConfig.JSON`) and a concurrency-safe
-  `Reloader` that validates and atomically swaps only declared reloadable
-  values, rejecting non-reloadable changes with the snapshot left unchanged.
+  provenance (`Export`, `ExportedConfig.JSON`). A resolved `Snapshot` holds the
+  real secret values; `Snapshot.Redacted` or `Export` is the view that may leave
+  the process.
+- A concurrency-safe `Reloader` that validates and atomically swaps only
+  declared reloadable values and keeps `Snapshot` lock-free.
+  `Reload(ctx context.Context, settings []Setting, strict bool) error` passes
+  its context to the resolver and leaves the snapshot unchanged on any error,
+  including cancellation before the swap. With `NewReloaderWithResolver`, every
+  reload re-resolves every reloadable secret that is set and not null so
+  provider rotations are picked up; non-reloadable changes are checked first
+  with no provider calls, and one provider failure fails the whole reload.
+  Without a resolver, `NewReloader` cannot see rotated secrets: an unchanged
+  reference keeps its resolved value and a changed one fails with
+  `ErrSecretResolutionRequired`; a changed non-reloadable reference fails with
+  `ErrNotReloadable`.
 - Runnable examples for the primary entry points and a reusable `conformance`
   package of standalone checks, including a framework-distribution dependency
   guard for adapters.
@@ -28,28 +49,6 @@ to [Semantic Versioning](https://semver.org/).
   `config-key:` IDs, schema version, source span, optional `module_version`
   (empty when the caller did not know it), evidence category, revision,
   redacted secret defaults and byte-stable golden JSON.
-
-### Fixed
-
-- `SecretError` no longer echoes any part of an unregistered or malformed
-  secret setting, including raw values containing a colon. A provider is named
-  only when it is registered with the resolver; otherwise the error names the
-  configuration key, says no registered provider matched and lists the
-  registered provider names. `ErrSecretNotFound` still matches every case.
-- `Entry.Reference` remembers the original secret reference, `Snapshot.Redacted`
-  clears it, and `Reloader` compares secret entries by reference instead of
-  resolved value. `Reload` now takes a context and passes it to the resolver.
-  With `NewReloaderWithResolver`, every reload re-resolves every reloadable
-  secret that is set and not null so rotated provider values are picked up;
-  non-reloadable changes are checked first with no provider calls, provider
-  failures leave the snapshot unchanged, and cancellation before the swap leaves
-  it unchanged while `Snapshot` stays lock-free. Without a resolver an unchanged
-  reloadable reference keeps its resolved value and a changed one fails with
-  `ErrSecretResolutionRequired`; a changed non-reloadable reference fails with
-  `ErrNotReloadable`.
-- Unset settings no longer outrank a real lower-layer value, and a required key
-  whose winning state is unset or explicitly null reports `MissingRequired` in
-  both `Load`/`Resolve` and `internal/probe`.
 
 ## [0.1.0] - 2026-12-03
 

@@ -6,9 +6,10 @@ resolve to a snapshot that records where each value came from. It is for service
 that need to know which source won, keep unset, null and zero apart, and log a
 redacted view without leaking a secret.
 
-> **Status: v0.1.0, contract only.** The v0.1.0 surface is fixed by the
-> [public contract ADR](adr/0001-public-contract.md) and compiled in
-> `internal/probe`; no implementation ships with the release yet.
+> **Status: v0.2.0.** The public contract in
+> [ADR 0001](adr/0001-public-contract.md) is implemented: layered resolution,
+> secret resolution and redaction, redacted provenance export, atomic
+> reloading, the `conformance` checks and the `descriptor` intelligence export.
 
 ## What it does
 
@@ -24,6 +25,14 @@ redacted view without leaking a secret.
   redacted snapshot, so it never reaches a log or a diagnostic.
 - **Strict mode.** An unknown key is an error when the schema says so, not a
   silent no-op.
+- **Reloading.** A `Reloader` validates a candidate and swaps only declared
+  reloadable keys. `Reload` takes a context and passes it to the resolver;
+  `NewReloaderWithResolver` re-resolves every reloadable secret on each reload
+  so provider rotations are picked up. `NewReloader` has no resolver and cannot
+  see rotated secrets, and one provider failure fails the whole reload with the
+  snapshot unchanged.
+- **Intelligence descriptors.** `config/descriptor` exports config key nodes
+  with schema version, source span, evidence and redacted secret defaults.
 
 ```mermaid
 flowchart LR
@@ -44,9 +53,27 @@ the configuration a second time.
 github.com/concertalis/config
 ```
 
-Ecosystem dependency: `contracts`, with an optional `jsonetto` adapter for
-ordered documents. Neither is published yet, so v0.1.0 has no `require` line and
-the probe keeps the shared shapes locally.
+Requires Go 1.27 or later. `go.mod` requires
+`github.com/concertalis/contracts` v0.1.0; no other ecosystem dependency is
+imported. The optional `jsonetto` adapter for ordered documents is planned and
+does not ship in v0.2.0.
+
+## Secrets and redaction
+
+A resolved `Snapshot` holds real secret values so callers can use them.
+`Snapshot.Redacted()` clears values and reference strings, and `config.Export`
+produces the redacted effective configuration with schema and per-key source
+provenance; those are the views that may leave the process. `Secret` redacts its
+string, fmt, JSON, text and slog forms.
+
+## What v0.2.0 does not do
+
+- No configuration-file parser or format: callers supply `Setting` and
+  `LocatedSetting` values; the `jsonetto` adapter is planned.
+- No built-in provider other than `EnvironmentProvider` over an injected lookup.
+- No file watcher or background reload driver; `Reloader.Reload` runs when
+  called.
+- No CLI, no global registry and no implicit I/O.
 
 ## Development
 
