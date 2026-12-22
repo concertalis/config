@@ -25,8 +25,24 @@ to [Semantic Versioning](https://semver.org/).
   package of standalone checks, including a framework-distribution dependency
   guard for adapters.
 - Intelligence descriptor export under `descriptor`: config key nodes with
-  `config-key:` IDs, schema version, source span, evidence category, revision,
+  `config-key:` IDs, schema version, source span, optional `module_version`
+  (empty when the caller did not know it), evidence category, revision,
   redacted secret defaults and byte-stable golden JSON.
+
+### Fixed
+
+- Malformed secret references (no colon, empty provider or empty reference) no
+  longer echo the raw setting value in `SecretError`; well-formed unknown
+  providers are still named without the reference.
+- `Entry.Reference` remembers the original secret reference, `Snapshot.Redacted`
+  clears it, and `Reloader` compares secret entries by reference instead of
+  resolved value. Unchanged references keep the resolved value; a changed
+  reloadable reference is re-resolved through `NewReloaderWithResolver` or
+  refused with `ErrSecretResolutionRequired`; non-reloadable changes still fail
+  with `ErrNotReloadable` and the snapshot stays unchanged on every error.
+- Unset settings no longer outrank a real lower-layer value, and a required key
+  whose winning state is unset or explicitly null reports `MissingRequired` in
+  both `Load`/`Resolve` and `internal/probe`.
 
 ## [0.1.0] - 2026-12-03
 

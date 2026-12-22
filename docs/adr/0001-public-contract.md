@@ -236,3 +236,114 @@ The probe compiles the sketch; its tests cover each source, the three setting
 states, precedence, both strict modes, the four problem kinds, redaction and
 determinism. The specification has no Go example for this component, so there is
 no example to amend.
+
+## Amendments
+
+### 2026-12-22: M1 public surface and decisions
+
+The v0.1.0 sketch above stays as written; the shipped API adds to it. This
+amendment records what was added, the decisions deferred by the original ADR
+and the fixes made after review. The dependency budget is unchanged: the module
+requires `contracts` only, has no nested module and no `replace` directive. A
+`jsonetto` adapter remains optional and separate. `internal/probe` still
+compiles the v0.1.0 sketch and checks its contract.
+
+#### Layered loading
+
+`Load(schema Schema, input LoadInput, strict bool) (Snapshot, contracts.Diagnostics)`
+applies the five layers with their file positions. `LoadInput` holds
+`[]LocatedSetting` for `BaseFile`, `EnvironmentFile`, `Environment` and
+`Overrides`; `LocatedSetting` pairs a `Setting` with a
+`contracts.Location`. Each layer is ranked by source and never deep-merged.
+Strict unknown keys, invalid settings, duplicate settings and missing required
+keys become `contracts.Diagnostic` values carrying stable codes
+`CONFIG_INVALID_SETTING`, `CONFIG_UNKNOWN_KEY`, `CONFIG_MISSING_REQUIRED` and
+`CONFIG_DUPLICATE_SETTING` at schema version 1, with the offending file and line
+when the caller supplied one. `Resolve` keeps its v0.1.0 signature and returns
+`Problems`; both entry points share one resolution core.
+
+#### Secrets
+
+Secrets resolve through explicit interfaces:
+
+- `Provider` with `Name()` and `Resolve(ctx, key) (Secret, error)`.
+- `EnvironmentProvider`, built with `NewEnvironmentProvider` or
+  `NewEnvironmentProviderWithPrefix`, over an injected environment lookup. A
+  key such as `db.password` maps to `DB_PASSWORD` (with any prefix).
+- `Secret`, a wrapper whose string, fmt, GoString, JSON, text and slog forms all
+  redact while `Reveal` returns the plaintext. `RedactedValue` remains
+  `[redacted]`.
+- `SecretResolver`, built with `NewSecretResolver(providers...)`, resolves a
+  secret setting value of the form `provider:reference` by splitting at the
+  first colon. `ErrSecretNotFound` reports a missing secret and `SecretError`
+  names the provider and key only. A well-formed reference to an unknown
+  provider names that provider without the reference; a malformed reference (no
+  colon, empty provider or empty reference) names neither the provider nor any
+  part of the value, because the raw setting may itself be a misplaced secret.
+  Provider failures other than `ErrSecretNotFound` are wrapped with the provider
+  name and key, never the value.
+
+`Entry` gained `Reference string`. `SecretResolver.Resolve` stores the original
+`provider:reference` there while putting the real value in `Value`.
+`Snapshot.Redacted` replaces the value of a secret entry with `RedactedValue`
+and clears `Reference`, so a redacted view carries neither the value nor the
+reference. `Export` still omits `Reference` entirely.
+
+#### Reload
+
+The original ADR deferred reload. It is now decided:
+
+- `Reloader` owns an immutable snapshot. `NewReloader(schema, initial)` copies
+  and sorts the snapshot; `Snapshot()` returns a copy. `Reload(settings, strict)`
+  resolves the candidate and swaps atomically only when every changed key is
+  declared `Reloadable` in the schema. Any error leaves the current snapshot
+  unchanged.
+- Secret entries compare by reference (`Reference` when present, otherwise the
+  raw `Value`), not by resolved value. Thus a resolved non-reloadable secret
+  with an unchanged reference does not look changed when a reloadable non-secret
+  key changes, and an unchanged reloadable reference keeps the current resolved
+  value instead of installing the reference text.
+- A changed reference on a non-reloadable key is refused with
+  `ErrNotReloadable`. A changed reference on a reloadable secret is resolved
+  through `NewReloaderWithResolver(schema, initial, resolver)` (only the changed
+  reloadable secret entries are passed to the resolver) and installed as the
+  new real value with its new reference. Without a resolver the reload is
+  refused with `ErrSecretResolutionRequired` rather than ever installing the
+  reference text. Resolver failures also leave the snapshot unchanged.
+
+#### Export
+
+`Export(schema Schema, snapshot Snapshot) (ExportedConfig, error)` renders the
+schema and redacted effective configuration with per-key source-layer
+provenance. `ExportedConfig` holds `SchemaVersion`, `Schema`
+(`[]ExportedDefinition`) and `Entries` (`[]ExportedEntry`); `JSON()` emits
+byte-stable indented JSON with a trailing newline. Secret defaults and values
+are replaced by `RedactedValue`, and `JSON()` refuses an unredacted secret.
+`ErrInvalidSnapshot` reports a snapshot that does not match the schema.
+
+#### Descriptor
+
+`github.com/concertalis/config/descriptor` exports config key nodes for the
+intelligence graph with kind-prefixed IDs `config-key:<key>` matching the
+pinned `NodeConfigKey` literal `config key`. It emits config key nodes only;
+`validates` edges are left to the analyzer, as the review decided, so the
+descriptor package has no edge API. `Declaration` and `Descriptor` carry
+`ModuleVersion` (`module_version` in JSON), mirroring the container descriptor:
+an empty value means the caller did not know the declaring module's version and
+is allowed. `Validate` checks schema version, kind, ID prefix and subject,
+source span, evidence category and secret-default redaction.
+`Export(Request) ([]Descriptor, error)` sorts by ID, rejects empty requests,
+missing or invalid spans, invalid keys or evidence and duplicate IDs, and
+returns no descriptors on error. `JSON` is byte-stable with a fixed field order.
+
+#### Unset and required semantics
+
+A supplied setting with `Set == false` is absent for precedence: it never
+outranks or hides a real lower-layer value, and if it is the only setting the
+key falls back to its default (optional) or reports missing (required). A
+required key whose winning setting is unset, absent or explicitly null is
+`MissingRequired`, with a distinct detail for explicit null. Null and zero stay
+distinct for optional keys: zero is set and not null, null is set and null.
+`Load`/`Resolve` and the duplicate resolver in `internal/probe` implement the
+same rule.
+
