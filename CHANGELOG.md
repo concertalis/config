@@ -6,6 +6,13 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Layered configuration loading: `Schema`, `Definition`, `Setting`, `Resolve`
+  and `Load` apply the five precedence layers, keep unset, null and zero apart,
+  reject unknown keys in strict mode and report them as contracts diagnostics
+  carrying the setting's file and line.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
