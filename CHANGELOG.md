@@ -21,6 +21,9 @@ to [Semantic Versioning](https://semver.org/).
   provenance (`Export`, `ExportedConfig.JSON`) and a concurrency-safe
   `Reloader` that validates and atomically swaps only declared reloadable
   values, rejecting non-reloadable changes with the snapshot left unchanged.
+- Runnable examples for the primary entry points and a reusable `conformance`
+  package of standalone checks, including a framework-distribution dependency
+  guard for adapters.
 
 ## [0.1.0] - 2026-12-03
 
