@@ -221,3 +221,46 @@ func TestSecretResolverMissingSecretNamesProviderNotValue(t *testing.T) {
 		t.Fatal("Resolve error leaked the secret reference")
 	}
 }
+
+func TestSecretResolverMalformedReferenceDoesNotLeakRawValue(t *testing.T) {
+	t.Parallel()
+
+	schema := config.Schema{Definitions: []config.Definition{
+		{Key: "db.password", Required: true, Secret: true},
+	}}
+	provider := config.NewEnvironmentProvider(func(string) (string, bool) {
+		return "", false
+	})
+	for _, tc := range []struct {
+		name      string
+		value     string
+		forbidden string
+	}{
+		{"no colon", "hunter2", "hunter2"},
+		{"empty provider", ":hunter2", "hunter2"},
+		{"empty reference", "env:", "env:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			snapshot, problems := config.Resolve(schema, []config.Setting{
+				{Key: "db.password", Value: tc.value, Set: true, Source: config.BaseFile},
+			}, true)
+			if problems != nil {
+				t.Fatalf("Resolve: %v", problems)
+			}
+			_, err := config.NewSecretResolver(provider).Resolve(context.Background(), schema, snapshot)
+			if err == nil {
+				t.Fatal("Resolve accepted a malformed secret reference")
+			}
+			if !errors.Is(err, config.ErrSecretNotFound) {
+				t.Fatalf("Resolve error = %v, want ErrSecretNotFound", err)
+			}
+			if strings.Contains(err.Error(), tc.forbidden) {
+				t.Fatalf("Resolve error %q echoed the raw setting value %q", err, tc.forbidden)
+			}
+			if !strings.Contains(err.Error(), "db.password") {
+				t.Fatalf("Resolve error %q does not name the key", err)
+			}
+		})
+	}
+}
