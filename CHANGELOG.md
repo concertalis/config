@@ -17,6 +17,10 @@ to [Semantic Versioning](https://semver.org/).
   redacts its string, fmt, JSON, text and slog forms while a
   `SecretResolver` resolves `provider:reference` values; a missing secret
   names the provider, never the value.
+- Redacted effective-configuration export with schema and per-key source-layer
+  provenance (`Export`, `ExportedConfig.JSON`) and a concurrency-safe
+  `Reloader` that validates and atomically swaps only declared reloadable
+  values, rejecting non-reloadable changes with the snapshot left unchanged.
 
 ## [0.1.0] - 2026-12-03
 
